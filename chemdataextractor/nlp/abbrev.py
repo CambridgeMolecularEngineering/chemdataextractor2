@@ -50,7 +50,7 @@ class AbbreviationDetector(object):
                 # Check the number of characters in abbrev_text and if it contains balanced brackets or no brackets
                 if abbr_text[0].isalnum() and any(c.isalpha() for c in abbr_text):
                     # Disallow property values
-                    if re.match("^\d+(\.\d+)?(g|m[lL]|cm)$", abbr_text):
+                    if re.match(r"^\d+(\.\d+)?(g|m[lL]|cm)$", abbr_text):
                         # int or float followed by "q" or "ml" or "cm"
                         # TODO: generalize to any units
                         return False
@@ -134,10 +134,12 @@ class AbbreviationDetector(object):
         elif start is None and end is not None:
             # Expand long backwards from end
             i = 1
+            abs_max = max_length * 3 + 1  # rjh256: hard cap on length prevents infinite loop on hyphen-heavy input
             while True:
                 long_tokens = tokens[end - i : end]
                 num_hyph = long_tokens.count("-")
-                if len(long_tokens) - 2 * num_hyph > max_length:
+                if i > abs_max or len(long_tokens) - 2 * num_hyph > max_length:
+                    #rjh256: added max limit to loop to avoid large number of hyphens breaking detection
                     # ab-cd-ef should be counted as 1 token,  number tokens minus number of hyphens minus the number of tokens due to splitting on hyphens
                     return None
                 else:
@@ -150,11 +152,12 @@ class AbbreviationDetector(object):
         elif start is not None and end is None:
             # Expand long forwards from start
             i = 1
+            abs_max = max_length * 3 + 1  # rjh256: hard cap on length prevents infinite loop on hyphen-heavy input
             while True:
                 long_tokens = tokens[start : start + i]
                 num_hyph = long_tokens.count("-")
                 #  number tokens minus number of hyphens minus the number of tokens due to splitting on hyphens
-                if len(long_tokens) - 2 * num_hyph > max_length:
+                if i > abs_max or len(long_tokens) - 2 * num_hyph > max_length:
                     return None
                 else:
                     if self._is_valid_long(abbr, long_tokens):
@@ -202,13 +205,18 @@ class AbbreviationDetector(object):
                         spaced_tokens.pop(-1)
                 spaced_tokens.append("-")
 
-        longs = {"".join(spaced_tokens)}
+        original = "".join(spaced_tokens)
+        longs = {original}
+        # rjh256: Apply each equivalent to the original only (avoids exponential blowup)
+        for before, after in self.abbr_equivs:
+            longs.add(original.replace(before, after))
+        # Also include a fully composed version so multi-equivalent abbreviations
+        # (e.g. "silver sulfate" -> "AgSO4") are still detected
+        composed = original
 
         for before, after in self.abbr_equivs:
-            newlongs = set()
-            for long in longs:
-                newlongs.add(long.replace(before, after))
-            longs.update(newlongs)
+            composed = composed.replace(before, after)
+        longs.add(composed)
         for long in longs:
             if _is_valid(abbr, long):
                 return True
